@@ -635,7 +635,16 @@ void Tab::create_preset_tab()
     m_hsizer->Add(m_page_view, 1, wxEXPAND | wxLEFT, 5);*/
 
     //m_btn_compare_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) { compare_preset(); }));
-    m_btn_save_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) { save_preset(); }));
+    m_btn_save_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) {
+        // FOS: per-nozzle rows never run TabPrint::build(), so their m_presets is null and
+        // save_preset() would dereference it. Their settings live in the main print tab.
+        if (auto* row = dynamic_cast<TabPrintNozzle*>(this)) {
+            if (auto* tab_print = dynamic_cast<TabPrint*>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+                tab_print->fos_save_slot_preset(row->nozzle_idx());
+            return;
+        }
+        save_preset();
+    }));
     m_btn_delete_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) { delete_preset(); }));
     /*m_btn_hide_incompatible_presets->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) {
         toggle_show_hide_incompatible();
@@ -1124,6 +1133,80 @@ void TabPrint::fos_decorate_slot(int slot)
         }
         grp->custom_ctrl->Refresh();
     }
+}
+
+void TabPrint::fos_save_slot_preset(int slot)
+{
+    if (!m_presets || !m_preset_bundle) return;
+    if (slot <= 0) { save_preset(); return; } // Nozzle 1 is the main process preset
+
+    auto* pp  = wxGetApp().params_panel();
+    auto* row = pp ? pp->get_nozzle_tab(slot) : nullptr;
+    if (!row || slot >= (int)m_fos_slot_configs.size() || slot >= (int)m_fos_slot_baselines.size() ||
+        slot >= (int)m_fos_slot_preset_names.size())
+        return;
+    const Preset* found = m_presets->find_preset(row->selected_preset_name(), false, true);
+    if (!found || found->is_default) return;
+    // Copies: the dialog may delete the preset that is about to be overwritten.
+    const Preset             source = *found;
+    const DynamicPrintConfig config = m_fos_slot_configs[slot];
+
+    SavePresetDialog dlg(m_parent, Preset::TYPE_PRINT, "");
+    // The dialog proposes Nozzle 1's name; propose this row's one.
+    dlg.input_name_from_other(source.is_system ? source.name + " - Copy" : source.name);
+    if (dlg.ShowModal() != wxID_OK) return;
+    std::string name            = dlg.get_name();
+    const bool  save_to_project = dlg.get_save_to_project_selection(Preset::TYPE_PRINT);
+
+    // The nozzle lists only show presets whose name carries the nozzle diameter.
+    if (const auto* nd = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+        nd && slot < (int)nd->values.size()) {
+        const std::string dia = float_to_string_decimal_point(nd->values[slot], 1);
+        if (name.find(dia + " nozzle") == std::string::npos && name.find("(" + dia) == std::string::npos) {
+            name += " (" + dia + " nozzle)";
+            if (m_presets->find_preset(name, false)) {
+                show_error(m_parent, format_wxstr(_L("Preset \"%1%\" already exists."), name));
+                return;
+            }
+        }
+    }
+
+    // Overwriting Nozzle 1's active preset from another row would silently change Nozzle 1.
+    Preset* saved = name == m_presets->get_edited_preset().name ? nullptr :
+        m_presets->save_preset_without_selecting(source, name, config, save_to_project);
+    if (!saved) {
+        show_error(m_parent, _L("Name is unavailable."));
+        return;
+    }
+    saved->sync_info = "create";
+    if (wxGetApp().is_user_login())
+        saved->user_id = wxGetApp().getAgent()->get_user_id();
+    saved->save_info();
+
+    // Point the row, the slot and the project at the new preset, now unmodified.
+    row->set_selected_preset_name(name);
+    m_fos_slot_configs[slot]      = saved->config;
+    m_fos_slot_baselines[slot]    = saved->config;
+    m_fos_slot_preset_names[slot] = name;
+    if (auto* opt = m_preset_bundle->project_config.option<ConfigOptionStrings>("print_filament_presets", true)) {
+        while ((int)opt->values.size() <= slot)
+            opt->values.push_back("");
+        opt->values[slot] = name;
+    }
+    const std::string prefix = std::to_string(slot) + ":";
+    for (auto& kvp : m_fos_feature_dirty)
+        if (kvp.first.rfind(prefix, 0) == 0)
+            kvp.second = false;
+    row->set_fos_dirty(false);
+
+    // The new preset must show up in every list.
+    if (m_presets_choice) m_presets_choice->update();
+    if (auto* combo = row->get_combo_box()) combo->set_per_nozzle_selected(name);
+    for (int i = 1; i < (int)m_fos_slot_configs.size(); ++i)
+        if (auto* other = pp->get_nozzle_tab(i))
+            if (auto* combo = other->get_combo_box())
+                combo->update();
+    fos_decorate();
 }
 
 void TabPrintNozzle::fos_roll_back()

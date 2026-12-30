@@ -560,6 +560,7 @@ public:
         void            fos_decorate();
         void            fos_decorate_slot(int slot);
         int             fos_slot_idx_for_feature_key(const std::string& opt_key);
+        void            fos_save_slot_preset(int slot); // FOS: save one nozzle row's settings as a user preset
         void            fos_begin_slot_reload() { m_fos_pending_slot_reloads++; }
         void            fos_trigger_reslice();
         void            fos_clear_slot_preset_name(int slot_idx) {

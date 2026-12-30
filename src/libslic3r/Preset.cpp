@@ -2417,6 +2417,60 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         this->get_selected_preset().save(nullptr);
 }
 
+Preset* PresetCollection::save_preset_without_selecting(const Preset &source, const std::string &new_name, const DynamicPrintConfig &config, bool save_to_project)
+{
+    // `source` may live inside m_presets and the insertion below moves elements: work on a copy.
+    Preset copy = source;
+    copy.config = config;
+
+    lock();
+    auto it = this->find_preset_internal(new_name);
+    const bool exists = it != m_presets.end() && it->name == new_name;
+    if (exists && (it->is_default || it->is_system)) {
+        unlock();
+        return nullptr;
+    }
+    if (exists) {
+        it->config = std::move(copy.config);
+    } else {
+        // A root preset becomes the parent, except when it is being re-created under its own name.
+        if (is_base_preset(copy) && copy.name != new_name)
+            copy.inherits() = copy.name;
+        copy.name                = new_name;
+        copy.vendor              = nullptr;
+        copy.alias.clear();
+        copy.renamed_from.clear();
+        copy.m_excluded_from.clear();
+        copy.setting_id.clear();
+        copy.is_default          = false;
+        copy.is_system           = false;
+        copy.is_external         = false;
+        copy.is_project_embedded = save_to_project;
+        copy.file                = this->path_for_preset(copy);
+        it = m_presets.insert(it, copy);
+    }
+    Preset &preset    = *it;
+    preset.is_visible = true;
+    preset.is_dirty   = false;
+    if (m_type == Preset::TYPE_PRINT)
+        preset.config.option<ConfigOptionString>("print_settings_id", true)->value = new_name;
+
+    // The insertion (or a delete done by the save dialog) may have shifted the selected preset.
+    if (m_idx_selected != size_t(-1)) {
+        auto selected = this->find_preset_internal(m_edited_preset.name);
+        if (selected != m_presets.end() && selected->name == m_edited_preset.name)
+            m_idx_selected = selected - m_presets.begin();
+    }
+    const std::string parent_name = preset.inherits();
+    unlock();
+
+    Preset *parent = parent_name.empty() ? nullptr : this->find_preset(parent_name, false, true);
+    if (parent && preset.base_id.empty())
+        preset.base_id = parent->setting_id;
+    preset.save(parent ? &parent->config : nullptr);
+    return &preset;
+}
+
 bool PresetCollection::delete_current_preset()
 {
     Preset &selected = this->get_selected_preset();

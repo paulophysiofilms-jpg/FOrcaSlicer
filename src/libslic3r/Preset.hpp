@@ -480,6 +480,10 @@ public:
 
     // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
     // and select it, losing previous modifications.
+    // FOS: store `config` as user preset `new_name`, derived from `source`, WITHOUT selecting it.
+    // save_current_preset() always activates what it saves, which for a per-nozzle row would
+    // replace the Nozzle 1 selection and drop its unsaved edits. Returns nullptr if refused.
+    Preset*         save_preset_without_selecting(const Preset &source, const std::string &new_name, const DynamicPrintConfig &config, bool save_to_project);
     Preset&         load_preset(const std::string &path, const std::string &name, const DynamicPrintConfig &config, bool select = true, Semver file_version = Semver(), bool is_custom_defined = false);
     Preset&         load_preset(const std::string &path, const std::string &name, DynamicPrintConfig &&config, bool select = true, Semver file_version = Semver(), bool is_custom_defined = false);
 
