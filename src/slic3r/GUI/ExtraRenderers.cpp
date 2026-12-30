@@ -335,11 +335,17 @@ wxWindow* BitmapChoiceRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
     // FOS: FinishEditing grabs the new selection and triggers the config update. wx destroys
     // FOS: the editor through wxPendingDelete rather than inline, so calling it from the
     // FOS: editor's own event handler is safe - the Linux path has always done exactly this.
+#ifdef __APPLE__
+    // macOS: do not destroy the editor from inside its own popup event; the native popup
+    // may still be closing. Commit on KILL_FOCUS, as stock Snapmaker Orca does.
+    c_editor->Bind(wxEVT_COMBOBOX, [](wxCommandEvent& evt) { evt.StopPropagation(); });
+#else
     c_editor->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& evt) {
         // to avoid event propagation to other sidebar items
         evt.StopPropagation();
         this->FinishEditing();
     });
+#endif
 
     return c_editor;
 }
